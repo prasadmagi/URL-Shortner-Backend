@@ -19,8 +19,21 @@ const createUrl = async (req, res) => {
       return res.status(400).json({ error: result.error.issues[0].message });
     }
 
-    const { longUrl, password } = result.data;
-    const shortCode = generateShortCode();
+    const { longUrl, password, customAlias } = result.data;
+    
+    let shortCode = customAlias;
+    if (shortCode) {
+      // Check if custom alias is already taken
+      const existingUrl = await prisma.url.findUnique({
+        where: { shortCode },
+      });
+      if (existingUrl) {
+        return res.status(409).json({ error: "Custom alias is already taken. Please choose another one." });
+      }
+    } else {
+      shortCode = generateShortCode();
+    }
+    
     const clientIp = req.ip || req.headers["x-forwarded-for"] || "unknown";
 
     let hashedPassword = null;
