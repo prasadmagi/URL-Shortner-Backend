@@ -25,6 +25,7 @@ model Url {
   longUrl   String
   clicks    Int       @default(0)
   ipAddress String?
+  password  String?
   createdAt DateTime  @default(now())
 
   userId    Int?

@@ -2,6 +2,7 @@ const { z } = require("zod");
 
 const createUrlSchema = z.object({
   longUrl: z.string().url("Invalid URL format"),
+  password: z.string().optional(),
 });
 
 const shortCodeSchema = z.object({

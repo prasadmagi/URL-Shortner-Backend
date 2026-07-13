@@ -6,6 +6,7 @@ const {
   getUrl,
   deleteUrl,
   redirectUrl,
+  verifyPassword,
 } = require("../controller/urlController");
 
 /**
@@ -153,5 +154,8 @@ router.post("/", createUrl);
 
 // Public - Redirect to long URL
 router.get("/:shortCode", redirectUrl);
+
+// Public - Verify password for protected URL
+router.post("/:shortCode/verify", verifyPassword);
 
 module.exports = router;

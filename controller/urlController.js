@@ -1,6 +1,7 @@
 const prisma = require("../config/database");
 const { createUrlSchema } = require("../validation/urlValidation");
 const { generateShortCode, formatUrl } = require("../utils/helpers");
+const bcrypt = require("bcrypt");
 
 // Simple country detection from IP (uses Cloudflare/Vercel headers or falls back to null)
 const getCountryFromRequest = (req) => {
@@ -18,9 +19,14 @@ const createUrl = async (req, res) => {
       return res.status(400).json({ error: result.error.issues[0].message });
     }
 
-    const { longUrl } = result.data;
+    const { longUrl, password } = result.data;
     const shortCode = generateShortCode();
     const clientIp = req.ip || req.headers["x-forwarded-for"] || "unknown";
+
+    let hashedPassword = null;
+    if (password) {
+      hashedPassword = await bcrypt.hash(password, 10);
+    }
 
     // Check if user is authenticated
     if (!req.user) {
@@ -41,6 +47,7 @@ const createUrl = async (req, res) => {
           shortCode,
           longUrl,
           ipAddress: clientIp,
+          password: hashedPassword,
         },
       });
 
@@ -59,6 +66,7 @@ const createUrl = async (req, res) => {
         shortCode,
         longUrl,
         userId: req.user.userId,
+        password: hashedPassword,
       },
     });
 
@@ -159,6 +167,11 @@ const redirectUrl = async (req, res) => {
       return res.status(404).json({ error: "URL not found" });
     }
 
+    if (url.password) {
+      const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
+      return res.redirect(`${frontendUrl}/unlock/${shortCode}`);
+    }
+
     // Create analytics record in background (fire and forget)
     prisma.clickAnalytics.create({
       data: {
@@ -180,10 +193,56 @@ const redirectUrl = async (req, res) => {
   }
 };
 
+const verifyPassword = async (req, res) => {
+  try {
+    const { shortCode } = req.params;
+    const { password } = req.body;
+
+    const url = await prisma.url.findUnique({
+      where: { shortCode },
+    });
+
+    if (!url) {
+      return res.status(404).json({ error: "URL not found" });
+    }
+
+    if (!url.password) {
+      return res.status(400).json({ error: "This URL is not password protected" });
+    }
+
+    const isMatch = await bcrypt.compare(password, url.password);
+    if (!isMatch) {
+      return res.status(401).json({ error: "Incorrect password" });
+    }
+
+    const country = getCountryFromRequest(req);
+
+    // Create analytics record in background (fire and forget)
+    prisma.clickAnalytics.create({
+      data: {
+        urlId: url.id,
+        country,
+      },
+    }).catch(console.error);
+
+    // Increment click count in background
+    prisma.url.update({
+      where: { shortCode },
+      data: { clicks: { increment: 1 } },
+    }).catch(console.error);
+
+    res.status(200).json({ longUrl: url.longUrl });
+  } catch (error) {
+    console.error(error, "error");
+    res.status(500).json({ error: "Internal server error" });
+  }
+};
+
 module.exports = {
   createUrl,
   getUserUrls,
   getUrl,
   deleteUrl,
   redirectUrl,
+  verifyPassword,
 };
