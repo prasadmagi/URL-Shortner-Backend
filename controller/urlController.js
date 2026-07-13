@@ -1,9 +1,6 @@
 const prisma = require("../config/database");
-const redis = require("../config/redis");
 const { createUrlSchema } = require("../validation/urlValidation");
 const { generateShortCode, formatUrl } = require("../utils/helpers");
-
-const REDIRECT_CACHE_TTL = 60 * 60 * 24; // 24 hours
 
 // Simple country detection from IP (uses Cloudflare/Vercel headers or falls back to null)
 const getCountryFromRequest = (req) => {
@@ -142,9 +139,6 @@ const deleteUrl = async (req, res) => {
       where: { shortCode },
     });
 
-    // Invalidate Redis cache
-    await redis.del(`url:data:${shortCode}`);
-
     res.status(200).json({ message: "URL deleted successfully" });
   } catch (error) {
     console.error(error, "error");
@@ -157,24 +151,12 @@ const redirectUrl = async (req, res) => {
     const { shortCode } = req.params;
     const country = getCountryFromRequest(req);
 
-    // Try to get from Redis cache first
-    let url = await redis.get(`url:data:${shortCode}`);
+    const url = await prisma.url.findUnique({
+      where: { shortCode },
+    });
 
     if (!url) {
-      // Cache miss - fetch from database
-      url = await prisma.url.findUnique({
-        where: { shortCode },
-      });
-
-      if (!url) {
-        return res.status(404).json({ error: "URL not found" });
-      }
-
-      // Store in Redis cache with TTL (as JSON string)
-      await redis.set(`url:data:${shortCode}`, JSON.stringify(url), { ex: REDIRECT_CACHE_TTL });
-    } else {
-      // Parse cached JSON
-      url = typeof url === "string" ? JSON.parse(url) : url;
+      return res.status(404).json({ error: "URL not found" });
     }
 
     // Create analytics record in background (fire and forget)
