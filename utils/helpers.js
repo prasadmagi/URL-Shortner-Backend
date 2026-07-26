@@ -19,7 +19,10 @@ const verifyToken = (token) => {
 };
 
 const formatUrl = (shortCode) => {
-  const BASE_URL = process.env.BASE_URL || "http://localhost:4000";
+  const isProd = process.env.NODE_ENV === "production";
+  const BASE_URL = isProd 
+    ? (process.env.BASE_URL || "https://url-shortner-backend-beta.vercel.app") 
+    : "http://localhost:4000";
   return `${BASE_URL}/api/url/${shortCode}`;
 };
 

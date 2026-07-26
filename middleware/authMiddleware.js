@@ -18,4 +18,17 @@ const authMiddleware = (req, res, next) => {
   next();
 };
 
-module.exports = { authMiddleware };
+const optionalAuthMiddleware = (req, res, next) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return next();
+  }
+  const token = authHeader.split(" ")[1];
+  const decoded = verifyToken(token);
+  if (decoded) {
+    req.user = decoded;
+  }
+  next();
+};
+
+module.exports = { authMiddleware, optionalAuthMiddleware };
