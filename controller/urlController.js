@@ -65,9 +65,12 @@ const createUrl = async (req, res) => {
         },
       });
 
-      indexUrlForRag(url.id, url.longUrl).catch((err) => {
-        console.warn(`[RAG] Background indexing skipped for ${shortCode}:`, err.message);
-      });
+      // Await indexing so serverless environments (Vercel) do not terminate it early
+      try {
+        await indexUrlForRag(url.id, url.longUrl);
+      } catch (err) {
+        console.warn(`[RAG] Indexing skipped for ${shortCode}:`, err.message);
+      }
 
       return res.status(201).json({
         message: "URL shortened successfully (anonymous)",
@@ -88,9 +91,12 @@ const createUrl = async (req, res) => {
       },
     });
 
-    indexUrlForRag(url.id, url.longUrl).catch((err) => {
-      console.warn(`[RAG] Background indexing skipped for ${shortCode}:`, err.message);
-    });
+    // Await indexing so serverless environments (Vercel) do not terminate it early
+    try {
+      await indexUrlForRag(url.id, url.longUrl);
+    } catch (err) {
+      console.warn(`[RAG] Indexing skipped for ${shortCode}:`, err.message);
+    }
 
     res.status(201).json({
       message: "URL shortened successfully",

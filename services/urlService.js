@@ -57,9 +57,11 @@ async function createShortUrl({ longUrl, customAlias, password, userId, clientIp
       },
     });
 
-    indexUrlForRag(created.id, created.longUrl).catch((err) => {
-      console.warn(`[RAG] Background indexing skipped for ${shortCode}:`, err.message);
-    });
+    try {
+      await indexUrlForRag(created.id, created.longUrl);
+    } catch (err) {
+      console.warn(`[RAG] Indexing skipped for ${shortCode}:`, err.message);
+    }
 
     return {
       message: "URL shortened successfully (anonymous)",
@@ -79,9 +81,11 @@ async function createShortUrl({ longUrl, customAlias, password, userId, clientIp
     },
   });
 
-  indexUrlForRag(created.id, created.longUrl).catch((err) => {
-    console.warn(`[RAG] Background indexing skipped for ${shortCode}:`, err.message);
-  });
+  try {
+    await indexUrlForRag(created.id, created.longUrl);
+  } catch (err) {
+    console.warn(`[RAG] Indexing skipped for ${shortCode}:`, err.message);
+  }
 
   return {
     message: "URL shortened successfully",

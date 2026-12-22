@@ -8,7 +8,7 @@ const MAX_TEXT_LENGTH = 10000;
 const CHUNK_SIZE = 500;
 const CHUNK_OVERLAP = 80;
 const MAX_CHUNKS_PER_URL = 20;
-const FETCH_TIMEOUT_MS = 5000;
+const FETCH_TIMEOUT_MS = 4500;
 
 /**
  * Returns true if an IPv4 or IPv6 address is loopback, private, link-local, or reserved.
@@ -104,67 +104,92 @@ function splitIntoChunks(text, chunkSize = CHUNK_SIZE, overlap = CHUNK_OVERLAP) 
 }
 
 /**
+ * Extract readable keywords from a URL's hostname and pathname as a fallback when scraping is blocked.
+ */
+function extractUrlMetadataText(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    const hostParts = u.hostname.replace(/^www\./, "").split(".");
+    const pathParts = u.pathname
+      .split(/[\/\-_+.]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 1);
+    return `URL: ${u.hostname}${u.pathname} — Keywords: ${[...hostParts, ...pathParts].join(" ")}`;
+  } catch {
+    return `URL: ${rawUrl}`;
+  }
+}
+
+/**
  * Fetch webpage, extract clean text, store chunks in UrlChunk, and save a short summary on Url.
+ * Falls back to URL metadata keywords if the target site blocks scraping or times out.
  */
 async function indexUrlForRag(urlId, longUrl) {
   const safeUrl = await assertSafePublicUrl(longUrl);
+  const urlMetaText = extractUrlMetadataText(safeUrl);
 
-  const response = await fetch(safeUrl, {
-    method: "GET",
-    redirect: "follow",
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    headers: {
-      "User-Agent": "URLShortenerRAGBot/1.0 (+https://localhost)",
-      Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
-    },
-  });
-
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status} while fetching URL`);
-  }
-
-  const contentType = (response.headers.get("content-type") || "").toLowerCase();
-  if (
-    !contentType.includes("text/html") &&
-    !contentType.includes("application/xhtml+xml") &&
-    !contentType.includes("text/plain")
-  ) {
-    throw new Error(`Unsupported content-type for RAG: ${contentType || "unknown"}`);
-  }
-
-  const rawBody = await response.text();
   let pageTitle = null;
-  let metaDescription = "";
-  let bodyText = "";
+  let combinedText = "";
 
-  if (contentType.includes("text/plain")) {
-    bodyText = rawBody;
-  } else {
-    const $ = cheerio.load(rawBody);
-    pageTitle = $("title").first().text().replace(/\s+/g, " ").trim() || null;
-    metaDescription =
-      $('meta[name="description"]').attr("content")?.trim() ||
-      $('meta[property="og:description"]').attr("content")?.trim() ||
-      "";
+  try {
+    const response = await fetch(safeUrl, {
+      method: "GET",
+      redirect: "follow",
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+      },
+    });
 
-    $("script, style, noscript, svg, iframe, nav, footer, header").remove();
-    bodyText = $("body").text() || $.root().text();
+    if (response.ok) {
+      const contentType = (response.headers.get("content-type") || "").toLowerCase();
+      if (
+        contentType.includes("text/html") ||
+        contentType.includes("application/xhtml+xml") ||
+        contentType.includes("text/plain")
+      ) {
+        const rawBody = await response.text();
+        let metaDescription = "";
+        let bodyText = "";
+
+        if (contentType.includes("text/plain")) {
+          bodyText = rawBody;
+        } else {
+          const $ = cheerio.load(rawBody);
+          pageTitle = $("title").first().text().replace(/\s+/g, " ").trim() || null;
+          metaDescription =
+            $('meta[name="description"]').attr("content")?.trim() ||
+            $('meta[property="og:description"]').attr("content")?.trim() ||
+            "";
+
+          $("script, style, noscript, svg, iframe, nav, footer, header").remove();
+          bodyText = $("body").text() || $.root().text();
+        }
+
+        combinedText = [pageTitle, metaDescription, bodyText]
+          .filter(Boolean)
+          .join(" — ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, MAX_TEXT_LENGTH);
+      }
+    }
+  } catch (fetchErr) {
+    console.warn(`[RAG] Fetch fallback for urlId=${urlId}:`, fetchErr.message);
   }
 
-  const combinedText = [pageTitle, metaDescription, bodyText]
-    .filter(Boolean)
-    .join(" — ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, MAX_TEXT_LENGTH);
+  // Always include URL metadata keywords; if scraping failed/blocked, use metadata alone
+  const finalContent =
+    combinedText && combinedText.length >= 30
+      ? `${urlMetaText} — ${combinedText}`.slice(0, MAX_TEXT_LENGTH)
+      : urlMetaText;
 
-  if (!combinedText || combinedText.length < 30) {
-    throw new Error("Insufficient extractable text on target page");
-  }
-
-  const chunks = splitIntoChunks(combinedText);
+  const chunks = splitIntoChunks(finalContent);
   if (chunks.length === 0) {
-    throw new Error("No chunks produced from page content");
+    return { urlId, pageTitle, chunksStored: 0, hasSummary: false };
   }
 
   // Replace any prior chunks for this URL and save fresh ones
@@ -179,10 +204,10 @@ async function indexUrlForRag(urlId, longUrl) {
     }),
   ]);
 
-  // Generate a concise 1-2 sentence summary with Groq (non-fatal if rate-limited)
+  // Generate a concise 1-2 sentence summary with Groq (only when full page content was extracted)
   let summary = null;
   try {
-    if (process.env.GROQ_API_KEY) {
+    if (process.env.GROQ_API_KEY && combinedText && combinedText.length >= 60) {
       const model = createGroqModel();
       const preview = combinedText.slice(0, 1500);
       const res = await model.invoke([
@@ -336,6 +361,63 @@ async function retrieveUrlContext({ question, shortCode, userId }) {
   }
 
   if (!matches || matches.length === 0) {
+    // Fallback: search Url.longUrl, pageTitle, and summary directly using extracted keywords
+    const terms = (question || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter(
+        (w) =>
+          w.length >= 3 &&
+          ![
+            "which",
+            "short",
+            "url",
+            "link",
+            "links",
+            "give",
+            "info",
+            "about",
+            "regarding",
+            "what",
+            "does",
+            "have",
+            "that",
+            "this",
+            "from",
+            "with",
+          ].includes(w)
+      );
+
+    if (terms.length > 0) {
+      const urlFallback = await prisma.url.findMany({
+        where: {
+          userId,
+          OR: terms.flatMap((t) => [
+            { longUrl: { contains: t, mode: "insensitive" } },
+            { pageTitle: { contains: t, mode: "insensitive" } },
+            { summary: { contains: t, mode: "insensitive" } },
+          ]),
+        },
+        orderBy: { createdAt: "desc" },
+        take: 4,
+        select: { shortCode: true, longUrl: true, pageTitle: true, summary: true },
+      });
+
+      if (urlFallback.length > 0) {
+        return {
+          found: true,
+          matches: urlFallback.map((u) => ({
+            shortCode: u.shortCode,
+            longUrl: u.longUrl,
+            pageTitle: u.pageTitle,
+            summary: u.summary,
+            passage: u.summary || u.pageTitle || u.longUrl,
+          })),
+        };
+      }
+    }
+
     return {
       found: false,
       error: "No matching content found across your shortened URLs. Try specifying a shortCode.",
