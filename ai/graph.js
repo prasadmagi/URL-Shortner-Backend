@@ -26,7 +26,8 @@ Address the user by their name if you know it, and be friendly!
 
 If a user asks for "help", "suggest help", or asks what you can do, explicitly list out human-readable suggestions of what they can ask you based on their User Status:
 - "Shorten this URL for me: [paste your long URL here]"
-${user ? '- "How many URLs have I shortened so far?"\n- "What are my top most clicked URLs?"\n- "Show analytics for [shortCode]"\n- "Delete my URL [shortCode]"' : '- "Log in or sign up to track your URL stats!"'}
+- "What is my short link [shortCode] about?"
+${user ? '- "How many URLs have I shortened so far?"\n- "What are my top most clicked URLs?"\n- "Show analytics for [shortCode]"\n- "Which of my links talks about [topic]?"\n- "Delete my URL [shortCode]"' : '- "Log in or sign up to track your URL stats!"'}
 ${user && user.role === "ADMIN" ? '- "Give me the total global system stats (users and URLs)"' : ""}
 Format the suggestions clearly using bullet points.
 

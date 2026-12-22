@@ -26,12 +26,26 @@ model Url {
   clicks    Int       @default(0)
   ipAddress String?
   password  String?
+  pageTitle String?
+  summary   String?
   createdAt DateTime  @default(now())
 
   userId    Int?
   user      User?     @relation(fields: [userId], references: [id])
 
   analytics ClickAnalytics[]
+  chunks    UrlChunk[]
+}
+
+model UrlChunk {
+  id         Int      @id @default(autoincrement())
+  urlId      Int
+  url        Url      @relation(fields: [urlId], references: [id], onDelete: Cascade)
+  chunkIndex Int
+  content    String
+  createdAt  DateTime @default(now())
+
+  @@index([urlId])
 }
 
 model ClickAnalytics {

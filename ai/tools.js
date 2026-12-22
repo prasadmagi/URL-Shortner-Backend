@@ -8,6 +8,7 @@ const {
   deleteUserUrl,
   getAdminSystemStats,
 } = require("../services/urlService");
+const { retrieveUrlContext } = require("./rag");
 
 const shortenUrlTool = tool(
   async ({ longUrl, customAlias, password }, config) => {
@@ -135,8 +136,34 @@ const adminGetSystemStatsTool = tool(
   }
 );
 
+const askUrlInfoTool = tool(
+  async ({ question, shortCode }, config) => {
+    const { user } = config?.configurable || {};
+    try {
+      const result = await retrieveUrlContext({
+        question,
+        shortCode,
+        userId: user?.userId || null,
+      });
+      return JSON.stringify(result);
+    } catch (err) {
+      return JSON.stringify({ found: false, error: err.message });
+    }
+  },
+  {
+    name: "ask_url_info",
+    description:
+      "Answers questions about the content, title, or summary of a shortened URL using RAG. Pass shortCode if asking about a specific link, or omit shortCode to search across the logged-in user's shortened URLs.",
+    schema: z.object({
+      question: z.string().describe("The user's question about the URL content or topic."),
+      shortCode: z.string().nullish().describe("Optional short code of a specific shortened URL."),
+    }),
+  }
+);
+
 const ALL_TOOLS = [
   shortenUrlTool,
+  askUrlInfoTool,
   getUserStatsTool,
   getTopUrlsTool,
   getUrlAnalyticsTool,
@@ -149,13 +176,14 @@ const ALL_TOOLS = [
  */
 function getToolsForUser(user) {
   if (!user) {
-    return [shortenUrlTool];
+    return [shortenUrlTool, askUrlInfoTool];
   }
   if (user.role === "ADMIN") {
     return ALL_TOOLS;
   }
   return [
     shortenUrlTool,
+    askUrlInfoTool,
     getUserStatsTool,
     getTopUrlsTool,
     getUrlAnalyticsTool,

@@ -2,6 +2,7 @@ const prisma = require("../config/database");
 const { createUrlSchema } = require("../validation/urlValidation");
 const { generateShortCode, formatUrl } = require("../utils/helpers");
 const bcrypt = require("bcrypt");
+const { indexUrlForRag } = require("../ai/rag");
 
 // Simple country detection from IP (uses Cloudflare/Vercel headers or falls back to null)
 const getCountryFromRequest = (req) => {
@@ -64,6 +65,10 @@ const createUrl = async (req, res) => {
         },
       });
 
+      indexUrlForRag(url.id, url.longUrl).catch((err) => {
+        console.warn(`[RAG] Background indexing skipped for ${shortCode}:`, err.message);
+      });
+
       return res.status(201).json({
         message: "URL shortened successfully (anonymous)",
         shortUrl: formatUrl(shortCode),
@@ -81,6 +86,10 @@ const createUrl = async (req, res) => {
         userId: req.user.userId,
         password: hashedPassword,
       },
+    });
+
+    indexUrlForRag(url.id, url.longUrl).catch((err) => {
+      console.warn(`[RAG] Background indexing skipped for ${shortCode}:`, err.message);
     });
 
     res.status(201).json({

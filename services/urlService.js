@@ -2,6 +2,7 @@ const bcrypt = require("bcrypt");
 const prisma = require("../config/database");
 const { generateShortCode, formatUrl } = require("../utils/helpers");
 const { createUrlSchema } = require("../validation/urlValidation");
+const { indexUrlForRag } = require("../ai/rag");
 
 /**
  * Create a shortened URL for either an authenticated user or an anonymous guest (2 URL IP limit).
@@ -47,13 +48,17 @@ async function createShortUrl({ longUrl, customAlias, password, userId, clientIp
       throw err;
     }
 
-    await prisma.url.create({
+    const created = await prisma.url.create({
       data: {
         shortCode,
         longUrl: parsed.data.longUrl,
         ipAddress: clientIp,
         password: hashedPassword,
       },
+    });
+
+    indexUrlForRag(created.id, created.longUrl).catch((err) => {
+      console.warn(`[RAG] Background indexing skipped for ${shortCode}:`, err.message);
     });
 
     return {
@@ -65,13 +70,17 @@ async function createShortUrl({ longUrl, customAlias, password, userId, clientIp
     };
   }
 
-  await prisma.url.create({
+  const created = await prisma.url.create({
     data: {
       shortCode,
       longUrl: parsed.data.longUrl,
       userId,
       password: hashedPassword,
     },
+  });
+
+  indexUrlForRag(created.id, created.longUrl).catch((err) => {
+    console.warn(`[RAG] Background indexing skipped for ${shortCode}:`, err.message);
   });
 
   return {
